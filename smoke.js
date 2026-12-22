@@ -25,7 +25,7 @@ function client() {
 }
 
 (async () => {
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let outText = ''; srv.stdout.on('data', d => outText += d); srv.stderr.on('data', d => outText += d);
   for (let i = 0; i < 50 && !outText.includes('on http://'); i++) await sleep(100);
   ok(outText.includes('on http://0.0.0.0:' + PORT), 'server listens on 0.0.0.0 and the PORT setting');
