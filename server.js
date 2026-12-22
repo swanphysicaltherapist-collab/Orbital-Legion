@@ -29,7 +29,7 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0 or 1: easy 
 const CODE_LEN = 6;
 
 // ---- the game files, served from the repository root (one folder up) ----
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = __dirname;
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
   '/index.html': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
