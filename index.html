@@ -606,8 +606,8 @@ function litBucket(P,b){const th=b/16*TAU,c=Math.cos(-th),s2=Math.sin(-th),lx=SU
 // key: cache name; build: returns the unlit canvas; o: material
 function litSpr(key,build,o,ang){let E=LITC[key];if(!E){E=LITC[key]={P:null,b:[]};E.P=prepLit(build(),o)}const b=((Math.round(ang/TAU*16)%16)+16)%16;return E.b[b]||(E.b[b]=litBucket(E.P,b))}
 const MAT={chitin:{amb:.4,dif:1,gloss:.6,pw:30,bump:.22,noise:.018,str:7},metal:{amb:.38,dif:.95,gloss:.75,pw:40,bump:.45,noise:.03,str:8},armor:{amb:.42,dif:.95,gloss:.4,pw:22,bump:.35,noise:.015,str:7}};
-const MP_SERVER='wss://YOUR-SERVER-NAME.ts.net/ws'; // used only when the page is opened somewhere else (GitHub Pages, a saved file)
-const NET_VER='ol-2026-12-22a';                       // game build: host and players must match
+const MP_SERVER='wss://homeserver.tailc440f6.ts.net:8443/ws'; // the squad server. Pages opened from it connect to it by themselves
+const NET_VER='ol-2026-12-22b';                       // game build: host and players must match
 const NET_PROTO=2;                                   // must match PROTOCOL in server/server.js
 const NETCOL=['#4fb3ff','#ffd34d','#7be07b','#ff8a3a'];
 const NET={ws:null,state:'off',role:null,code:'',pid:0,host:0,players:[],err:'',lobby:null,
@@ -2416,12 +2416,13 @@ function drawHUD(){
  cx.textAlign='center';{const fs=TOUCH?15:18,y0=TOUCH?H*.73:Math.max(128,H*.2);cx.textBaseline='middle';G.msgs.forEach((m,i)=>{const a=clamp(m.t*2,0,1),sl=(1-clamp((2.8-m.t)*6,0,1))*-12;cx.globalAlpha=a;cx.font='800 '+fs+'px '+FONT;const w=cx.measureText(m.text).width+30,y=y0+i*(fs+16)+sl;hp_(W/2-w/2,y-fs/2-6,w,fs+12,'#e3a23b',.8);cx.fillStyle='#eae6da';cx.textAlign='center';cx.fillText(m.text,W/2+2,y+1)});cx.globalAlpha=1}
  if(!P.alive&&G.state==='play'&&G.t>2){
   if(!P.pod){const vg=cx.createRadialGradient(W/2,H/2,Math.min(W,H)*.25,W/2,H/2,Math.max(W,H)*.7);vg.addColorStop(0,'rgba(60,6,4,.18)');vg.addColorStop(1,'rgba(60,6,4,.55)');cx.fillStyle=vg;cx.fillRect(0,0,W,H)}
-  if(!P.pod&&(!G._rm||P.respawn>G._rm))G._rm=P.respawn;
-  const pw=TOUCH?250:300,ph=P.pod?52:86,px=W/2-pw/2,py=H*.6-ph/2;hp_(px,py,pw,ph,P.pod?'#7fd8ff':'#d9402b',.88);
-  cx.textAlign='left';cx.textBaseline='middle';cx.font='800 10px '+MONO;cx.fillStyle=P.pod?'#7fd8ff':'#ff6a54';cx.fillText(P.pod?'// DROP POD INBOUND':'// TROOPER DOWN',px+14,py+15);
-  if(P.pod){cx.font='800 20px '+FONT;cx.fillStyle='#eae6da';cx.fillText('Hold on. Landing now',px+14,py+35)}
-  else{cx.font='800 '+(TOUCH?24:28)+'px '+FONT;cx.fillStyle='#eae6da';cx.fillText('Reinforcing',px+14,py+38);cx.textAlign='right';cx.font='700 '+(TOUCH?22:26)+'px '+MONO;cx.fillText(Math.max(0,P.respawn).toFixed(1),px+pw-14,py+38);
-   const bw=pw-28,k=G._rm?clamp(P.respawn/G._rm,0,1):0;cx.fillStyle='#283034';cx.fillRect(px+14,py+58,bw,5);cx.fillStyle='#d9402b';cx.fillRect(px+14,py+58,bw*(1-k),5);
+  const RS=NETC?(typeof P.netResp==='number'?P.netResp:-1):P.respawn,POD=NETC?!!P.netPod:!!P.pod;
+  if(!POD&&RS>=0&&(!G._rm||RS>G._rm))G._rm=RS;
+  const pw=TOUCH?250:300,ph=POD?52:86,px=W/2-pw/2,py=H*.6-ph/2;hp_(px,py,pw,ph,POD?'#7fd8ff':'#d9402b',.88);
+  cx.textAlign='left';cx.textBaseline='middle';cx.font='800 10px '+MONO;cx.fillStyle=POD?'#7fd8ff':'#ff6a54';cx.fillText(POD?'// DROP POD INBOUND':'// TROOPER DOWN',px+14,py+15);
+  if(POD){cx.font='800 20px '+FONT;cx.fillStyle='#eae6da';cx.fillText('Hold on. Landing now',px+14,py+35)}
+  else{cx.font='800 '+(TOUCH?24:28)+'px '+FONT;cx.fillStyle='#eae6da';cx.fillText('Reinforcing',px+14,py+38);cx.textAlign='right';cx.font='700 '+(TOUCH?22:26)+'px '+MONO;cx.fillText(RS>=0?Math.min(99,Math.max(0,RS)).toFixed(1):'…',px+pw-14,py+38);
+   const bw=pw-28,k=G._rm&&RS>=0?clamp(RS/G._rm,0,1):1;cx.fillStyle='#283034';cx.fillRect(px+14,py+58,bw,5);cx.fillStyle='#d9402b';cx.fillRect(px+14,py+58,bw*(1-k),5);
    cx.textAlign='left';cx.font='700 10px '+MONO;cx.fillStyle='#8b928a';cx.fillText('REINFORCEMENTS LEFT',px+14,py+75);cx.textAlign='right';cx.fillStyle=G.lives<=1?'#ff6a54':'#e3a23b';cx.fillText(String(G.lives),px+pw-14,py+75)}
  } else if(P.alive)G._rm=0;
  if(G.armed&&P.alive){const h=(TOUCH?'Tap where the ':'Click where the ')+G.armed.name.toLowerCase()+' lands'+(TOUCH?'':' · right-click cancels');cx.font='800 '+(TOUCH?19:22)+'px '+FONT;cx.textAlign='center';const w=cx.measureText(h).width+30;const hy=TOUCH?H-70:T+44;hp_(W/2-w/2,hy,w,38,G.armed.col,.88);cx.fillStyle=G.armed.col;cx.fillText(h,W/2,hy+19)}
@@ -2591,9 +2592,21 @@ function warResult(st){
  if(gameOver)newCampaign();
 }
 function saveCode(){return 'OLSAVE1.'+btoa(unescape(encodeURIComponent(JSON.stringify(PREF))))}
+function cleanSave(v,d){if(d>5)return undefined;if(typeof v==='number')return isFinite(v)?v:0;if(typeof v==='boolean'||v===null)return v;
+ if(typeof v==='string')return /^[A-Za-z0-9 _.,:\/@#+()=-]{0,80}$/.test(v)?v:undefined;
+ if(Array.isArray(v))return v.slice(0,64).map(x=>cleanSave(x,d+1)).filter(x=>x!==undefined);
+ if(typeof v==='object'){const o={};let n=0;for(const k of Object.keys(v)){if(++n>200)break;if(!/^[A-Za-z0-9_]{1,32}$/.test(k)||k==='__proto__'||k==='constructor'||k==='prototype')continue;const c=cleanSave(v[k],d+1);if(c!==undefined)o[k]=c}return o}return undefined}
 function loadCode(t){t=String(t||'').trim();let o=null;try{if(t.startsWith('OLSAVE1.'))o=JSON.parse(decodeURIComponent(escape(atob(t.slice(8).replace(/\s+/g,'')))));else if(t[0]==='{')o=JSON.parse(t)}catch(e){}
  if(!o||typeof o!=='object'||Array.isArray(o)||!('wins' in o||'xp' in o||'lib' in o))return false;
- const keep={mpServer:PREF.mpServer};for(const k of Object.keys(PREF))delete PREF[k];Object.assign(PREF,o);if(keep.mpServer&&!PREF.mpServer)PREF.mpServer=keep.mpServer;homeFac();savePref();return true}
+ o=cleanSave(o,0);if(!o||typeof o!=='object')return false;if(o.mpServer&&!/^wss?:\/\/[A-Za-z0-9.:\/_-]+$/.test(o.mpServer))delete o.mpServer;
+ const keep={mpServer:PREF.mpServer};for(const k of Object.keys(PREF))delete PREF[k];Object.assign(PREF,o);
+ // fill in anything missing or the wrong shape
+ const num=k=>{PREF[k]=Number.isFinite(PREF[k])?PREF[k]:0};['wins','xp','banked','req','best','spent','diff','squad','cur','planet'].forEach(num);
+ PREF.cur=Math.max(0,Math.min(SECTOR.length-1,PREF.cur|0));PREF.diff=Math.max(0,Math.min(DIFFS.length-1,PREF.diff|0));PREF.squad=Math.max(0,Math.min(3,PREF.squad|0));
+ for(const k of ['lib','up'])if(!PREF[k]||typeof PREF[k]!=='object'||Array.isArray(PREF[k]))PREF[k]={};
+ for(const k of Object.keys(PREF.lib))if(!Number.isFinite(PREF.lib[k]))delete PREF.lib[k];
+ if(!Array.isArray(PREF.load)||!PREF.load.length)PREF.load=['strafe','barrage','sentry','rocket'];
+ for(const k of ['attack','homeAtk']){const a=PREF[k];if(a&&(typeof a!=='object'||!Number.isFinite(a.left)||(k==='attack'&&!Number.isInteger(a.i))||(k==='homeAtk'&&a.f!=='bugs'&&a.f!=='bots')))PREF[k]=null}if(keep.mpServer&&!PREF.mpServer)PREF.mpServer=keep.mpServer;homeFac();savePref();return true}
 function newCampaign(){const keep={fx:PREF.fx,mpServer:PREF.mpServer,mpName:PREF.mpName,name:PREF.name};PREF={armor:'vanguard',squad:2,planet:0,diff:1,load:['strafe','barrage','sentry','rocket'],banked:0,wins:0,best:0,lib:{},up:{},cur:0,xp:0,req:0,spent:0};for(const k in keep)if(keep[k]!==undefined)PREF[k]=keep[k];homeFac();savePref()}
 try{homeFac()}catch(e){}
 function shipSVG(){
@@ -2831,7 +2844,7 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;pzVis();if(G
 // One player hosts and runs the battle. Up to 3 others join with a room code.
 // The relay server only passes messages between them.
 const netName=()=>(PREF.mpName||'').trim()||('Legionnaire '+(PREF.mpTag||(PREF.mpTag=String(100+Math.floor(Math.random()*900)))));
-const netAuto=()=>{try{const L=location;if((L.protocol==='https:'||L.protocol==='http:')&&!/github\.io$/i.test(L.hostname))return(L.protocol==='https:'?'wss://':'ws://')+L.host+'/ws'}catch(e){}return ''};
+const netAuto=()=>{try{const L=location,h=L.hostname;if((L.protocol==='https:'||L.protocol==='http:')&&(/\.ts\.net$/i.test(h)||h==='localhost'||/^(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h)))return(L.protocol==='https:'?'wss://':'ws://')+L.host+'/ws'}catch(e){}return ''};
 const netServer=()=>(PREF.mpServer||'').trim()||netAuto()||MP_SERVER;
 function netStatus(t){NET.err=t||'';if(hubTab==='coop'&&G&&G.state!=='play')renderTab()}
 function netRaw(o){if(NET.ws&&NET.ws.readyState===1){NET.ws.send(JSON.stringify(o));NET.lastTx=Date.now()}}
@@ -2972,7 +2985,7 @@ function netHostTick(dt){
  const P=G.p;
  S.sq=[{id:'h',name:netName(),col:NETCOL[0],x:Math.round(P.x),y:Math.round(P.y),ang:R1(P.ang),hp:Math.round(P.hp),alive:P.alive,flash:P.flash>0?1:0,weapon:P.weapon==='pistol'?'pistol':'rifle',pod:P.pod?plain(P.pod):null,walk:R1(P.walk||0),beam:P.beamT>0?R1(P.beamL||0):0}];
  G.bots.forEach((o,i)=>S.sq.push({id:o.remote||('ai'+i),name:o.name,col:o.col,x:Math.round(o.x),y:Math.round(o.y),ang:R1(o.ang),hp:Math.round(o.hp),alive:o.alive,flash:o.flash>0?1:0,weapon:o.weapon,pod:o.pod?plain(o.pod):null,walk:R1(o.walk||0),beam:o.beam||0,inv:R1(o.inv||0),respawn:R1(o.respawn||0)}));
- S.me={};for(const o of G.bots)if(o.remote)S.me[o.remote]={hp:Math.round(o.hp),alive:o.alive,x:Math.round(o.x),y:Math.round(o.y)};
+ S.me={};for(const o of G.bots)if(o.remote)S.me[o.remote]={hp:Math.round(o.hp),alive:o.alive,x:Math.round(o.x),y:Math.round(o.y),rs:o.alive?0:Math.max(0,R1(o.respawn||0)),pod:!!o.pod};
  S.mt={timeLeft:R1(G.timeLeft),unlocked:!!G.unlocked,timeUp:!!G.timeUp,lives:G.lives,kills:G.kills,destroyed:G.destroyed,rescued:G.rescued||0,need:G.need||0,siegeN:G.siegeN||0,extract:G.extract?plain(G.extract):null,tower:G.tower?plain(G.tower):null,base:G.base?plain(G.base):null,caller:G.caller&&G.caller.calling>0?G.caller.id:0,target:G.target||0};
  S.fx=NET.fx.splice(0);
  netAll(S);
@@ -3044,7 +3057,7 @@ function netApply(S){
  if(me){if(me.hp<P.hp-.5){P.hurt=Math.max(P.hurt||0,.25);G.shake=Math.min(18,G.shake+3);if(gate('mehurt',.25))SFX.hurt()}
   if(!me.alive&&P.alive){P.alive=false;P.hp=0;P.respawn=1e9;G.deaths=(G.deaths||0)+1;decal(P.x,P.y,22,'rgba(110,25,15,.6)');msg('You are down. Reinforcing…')}
   else if(me.alive&&!P.alive){P.alive=true;P.x=me.x;P.y=me.y;P.inv=2;P.pod=null;P.hp=me.hp;msg('Back in the fight')}
-  P.hp=Math.max(0,me.hp)}
+  P.hp=Math.max(0,me.hp);P.netResp=me.rs;P.netPod=me.pod}
  // mission state
  const M=S.mt;G.timeLeft=M.timeLeft;G.unlocked=M.unlocked;G.timeUp=M.timeUp;G.lives=M.lives;G.kills=M.kills;G.destroyed=M.destroyed;G.rescued=M.rescued;G.need=M.need;G.siegeN=M.siegeN;G.extract=M.extract;G.target=M.target;
  if(M.tower&&G.tower)Object.assign(G.tower,M.tower);if(M.base)G.base=M.base;

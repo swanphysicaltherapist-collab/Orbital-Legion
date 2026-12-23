@@ -27,9 +27,11 @@ const RATE = 60, BURST = 180;             // messages per second per connection,
 const JOIN_FAILS_PER_MIN = 12;            // wrong room codes allowed per address per minute
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0 or 1: easy to read out loud
 const CODE_LEN = 6;
+const MAX_CONN_PER_IP = 8;                // open connections from one player address (when Funnel tells us the address)
+const MAX_CONN = 400;                     // open connections in total
 
-// ---- the game files, served from the repository root (one folder up) ----
-const ROOT = __dirname;
+// ---- the game files: next to this file (repo root), or one folder up if the server sits in server/ ----
+const ROOT = fs.existsSync(path.join(__dirname, 'index.html')) ? __dirname : path.resolve(__dirname, '..');
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
   '/index.html': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
@@ -67,13 +69,15 @@ function makeCode() {
 }
 const token = () => crypto.randomBytes(18).toString('base64url');
 const send = (ws, obj) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
-const cleanName = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 16) || 'Legionnaire';
-const cleanCode = v => String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LEN);
+const str = v => (typeof v === 'string' ? v : '');           // only ever trust real text
+const cleanName = v => str(v).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 16) || 'Legionnaire';
+const cleanCode = v => str(v).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LEN);
 const roster = room => [...room.seats.values()].map(s => ({ pid: s.pid, name: s.name, away: !s.ws }));
 function clientIp(req) {
   const xf = req.headers['x-forwarded-for'];
-  return (typeof xf === 'string' && xf.split(',')[0].trim()) || req.socket.remoteAddress || '?';
+  return (typeof xf === 'string' && xf.split(',')[0].trim().slice(0, 64)) || req.socket.remoteAddress || '?';
 }
+const conns = new Map();                  // ip -> open connections
 const joinFails = new Map();              // ip -> [timestamps]
 function tooManyFails(ip) {
   const now = Date.now(), list = (joinFails.get(ip) || []).filter(t => now - t < 60000);
@@ -133,18 +137,28 @@ const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MSG });
 server.on('upgrade', (req, sock, headBuf) => {
   const url = (req.url || '/').split('?')[0];
   if (!accepting || (url !== '/ws' && url !== '/')) { sock.write('HTTP/1.1 503 Service Unavailable\r\n\r\n'); return sock.destroy(); }
+  // connection limits. Behind Funnel every player shares one socket address, so the per-player limit only
+  // applies when Funnel passes the player's address in X-Forwarded-For.
+  const xf = typeof req.headers['x-forwarded-for'] === 'string';
+  if (wss.clients.size >= MAX_CONN || (xf && (conns.get(clientIp(req)) || 0) >= MAX_CONN_PER_IP)) { sock.write('HTTP/1.1 429 Too Many Requests\r\n\r\n'); return sock.destroy(); }
   wss.handleUpgrade(req, sock, headBuf, ws => wss.emit('connection', ws, req));
 });
 
 wss.on('connection', (ws, req) => {
   ws.ip = clientIp(req);
+  conns.set(ws.ip, (conns.get(ws.ip) || 0) + 1);
   ws.alive = true;
   ws.tokens = BURST; ws.last = Date.now(); ws.strikes = 0;
   ws.seat = null;
   ws.on('pong', () => { ws.alive = true; });
   send(ws, { t: 'hello', ver: GAME_VERSION, proto: PROTOCOL });
 
-  ws.on('message', (raw, isBinary) => {
+  ws.on('message', (raw, isBinary) => { try { onMessage(ws, raw, isBinary); } catch (e) { log('bad message ignored:', e && e.message); } });
+  ws.on('close', () => { const n = (conns.get(ws.ip) || 1) - 1; if (n > 0) conns.set(ws.ip, n); else conns.delete(ws.ip); const s = ws.seat; ws.seat = null; if (s && s.ws === ws) seatLost(s); });
+  ws.on('error', () => {});
+});
+
+function onMessage(ws, raw, isBinary) {
     // rate limit: token bucket per connection
     const now = Date.now();
     ws.tokens = Math.min(BURST, ws.tokens + (now - ws.last) / 1000 * RATE); ws.last = now;
@@ -178,6 +192,7 @@ wss.on('connection', (ws, req) => {
       }
       case 'host': {
         if (m.proto !== PROTOCOL || m.ver !== GAME_VERSION) return send(ws, { t: 'err', code: 'version', msg: 'This game is out of date. Refresh the page to get the latest version.' });
+        if (seat && rooms.get(seat.room) && rooms.get(seat.room).host === seat.pid) return send(ws, { t: 'hosted', code: seat.room, pid: seat.pid, tok: seat.tok, players: roster(rooms.get(seat.room)) });
         if (rooms.size >= MAX_ROOMS) return send(ws, { t: 'err', msg: 'Server is full. Try again later.' });
         if (seat) leaveNow(ws);
         const code = makeCode();
@@ -194,8 +209,10 @@ wss.on('connection', (ws, req) => {
         if (tooManyFails(ws.ip)) return send(ws, { t: 'err', msg: 'Too many wrong codes. Wait a minute and try again.' });
         const r = rooms.get(cleanCode(m.code));
         if (!r) { noteFail(ws.ip); return send(ws, { t: 'err', msg: 'No game with that code.' }); }
+        if (seat && seat.room === r.code) return send(ws, { t: 'err', msg: 'You are already in that squad.' });
         if (r.seats.size >= MAX_PLAYERS) return send(ws, { t: 'err', msg: 'That squad is full.' });
         if (seat) leaveNow(ws);
+        if (rooms.get(r.code) !== r) return send(ws, { t: 'err', msg: 'No game with that code.' });
         const s = { pid: nextPid++, name: cleanName(m.name), tok: token(), room: r.code, ws };
         r.seats.set(s.pid, s); ws.seat = s;
         send(ws, { t: 'joined', code: r.code, pid: s.pid, tok: s.tok, host: r.host, mission: r.mission, players: roster(r) });
@@ -205,12 +222,14 @@ wss.on('connection', (ws, req) => {
       }
       case 'resume': {                               // come back after a dropped connection
         const r = rooms.get(cleanCode(m.code));
-        const s = r && r.seats.get(Number(m.pid));
-        if (!r || !s || typeof m.tok !== 'string' || s.tok.length !== m.tok.length ||
-            !crypto.timingSafeEqual(Buffer.from(s.tok), Buffer.from(m.tok))) {
+        const s = r && Number.isInteger(m.pid) ? r.seats.get(m.pid) : null;
+        const want = s ? Buffer.from(s.tok) : null, got = Buffer.from(str(m.tok).slice(0, 64));
+        if (!s || want.length !== got.length || !crypto.timingSafeEqual(want, got)) {
           return send(ws, { t: 'err', code: 'resume', msg: 'Your squad is gone.' });
         }
+        if (seat === s) return send(ws, { t: 'resumed', code: r.code, pid: s.pid, host: r.host, mission: r.mission, players: roster(r) });
         if (seat) leaveNow(ws);
+        if (rooms.get(r.code) !== r || !r.seats.has(s.pid)) return send(ws, { t: 'err', code: 'resume', msg: 'Your squad is gone.' });
         clearTimeout(s.timer);
         if (s.ws && s.ws !== ws) { s.ws.seat = null; try { s.ws.close(4000, 'Replaced'); } catch {} }
         s.ws = ws; ws.seat = s;
@@ -222,10 +241,7 @@ wss.on('connection', (ws, req) => {
       case 'leave': return leaveNow(ws);
       default: return;
     }
-  });
-  ws.on('close', () => { const s = ws.seat; ws.seat = null; if (s && s.ws === ws) seatLost(s); });
-  ws.on('error', () => {});
-});
+}
 function leaveNow(ws) {
   const s = ws.seat; if (!s) return;
   const r = rooms.get(s.room); ws.seat = null;
@@ -256,5 +272,6 @@ function shutdown(sig) {
   server.close(() => process.exit(0));
   setTimeout(() => { for (const ws of wss.clients) ws.terminate(); process.exit(0); }, 3000).unref();
 }
+process.on('uncaughtException', e => log('error (kept running):', e && e.stack || e));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
